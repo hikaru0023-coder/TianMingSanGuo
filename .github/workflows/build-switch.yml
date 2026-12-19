@@ -1,4 +1,4 @@
-name: Build Nintendo Switch NRO
+name: Build pNES for Nintendo Switch
 
 on:
   push:
@@ -9,55 +9,66 @@ permissions:
   contents: read
 
 jobs:
-  build-switch:
+  build-pnes:
     runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    defaults:
+      run:
+        shell: bash
+
     steps:
-      - name: Check out repository
+      - name: Check out this project
         uses: actions/checkout@v4
 
-      - name: Restore original project from verified bundle
-        shell: bash
+      - name: Check out upstream pEMU and submodules
+        uses: actions/checkout@v4
+        with:
+          repository: Cpasjuste/pemu
+          ref: master
+          path: pEMU
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt -yq update
+          sudo apt -yq install git build-essential cmake zip
+
+      - name: Configure pEMU for Nintendo Switch
         run: |
           set -euo pipefail
-          cat bundle/part-*.txt > "$RUNNER_TEMP/tianming-source.b64"
-          base64 --decode "$RUNNER_TEMP/tianming-source.b64" > "$RUNNER_TEMP/tianming-source.zip"
-          unzip -t "$RUNNER_TEMP/tianming-source.zip"
-          mkdir -p "$RUNNER_TEMP/tianming-source"
-          unzip -q "$RUNNER_TEMP/tianming-source.zip" -d "$RUNNER_TEMP/tianming-source"
-          test -f "$RUNNER_TEMP/tianming-source/TianMingThreeKingdoms/Makefile"
-          cp -a "$RUNNER_TEMP/tianming-source/TianMingThreeKingdoms/." "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE/pEMU"
+          mkdir -p cmake-build
+          cd cmake-build
+          cmake -G "Unix Makefiles" -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release ..
 
-      - name: Build with devkitPro and libnx
-        shell: bash
+      - name: Build pNES NRO
         run: |
           set -euo pipefail
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -w /workspace \
-            devkitpro/devkita64:latest \
-            bash -lc 'export DEVKITPRO=/opt/devkitpro; make clean || true; make -j"$(nproc)"'
-          test -s "$GITHUB_WORKSPACE/TianMingSanGuo.nro"
-          test -s "$GITHUB_WORKSPACE/TianMingSanGuo.nacp"
+          cd "$GITHUB_WORKSPACE/pEMU/cmake-build"
+          make pnes.nro
+          test -s src/cores/pnes/pnes.nro
+          cp src/cores/pnes/pnes.nro "$GITHUB_WORKSPACE/pnes.nro"
 
-      - name: Prepare SD card install package
-        shell: bash
+      - name: Prepare ROM-free SD card package
         run: |
           set -euo pipefail
-          mkdir -p package/switch
-          cp TianMingSanGuo.nro package/switch/TianMingSanGuo.nro
-          mkdir -p package/switch/TianMingSanGuo
-          printf '%s\n' 'Save data will be created by the game in /switch/TianMingSanGuo/.' > package/switch/TianMingSanGuo/README.txt
-          cp README.md package/PROJECT-README.txt
-          (cd package && zip -qr ../TianMingSanGuo-SD-Install.zip .)
-          test -s TianMingSanGuo-SD-Install.zip
+          mkdir -p "$GITHUB_WORKSPACE/package/switch/pnes/roms"
+          cp "$GITHUB_WORKSPACE/pnes.nro" "$GITHUB_WORKSPACE/package/switch/pnes/pnes.nro"
+          cat > "$GITHUB_WORKSPACE/package/安裝說明.txt" <<'EOF'
+          將 switch 資料夾複製到 microSD 根目錄。
+          請將自己合法取得的 .nes ROM 放到：
+          switch/pnes/roms/
+          本公開建置不包含 ROM。
+          EOF
+          cd "$GITHUB_WORKSPACE/package"
+          zip -qr "$GITHUB_WORKSPACE/pNES-Switch-SD-Install-no-ROM.zip" .
 
-      - name: Upload NRO and SD card package
+      - name: Upload pNES build
         uses: actions/upload-artifact@v4
         with:
-          name: TianMingSanGuo-homebrew
+          name: pNES-Switch-no-ROM
           path: |
-            TianMingSanGuo.nro
-            TianMingSanGuo.nacp
-            TianMingSanGuo-SD-Install.zip
+            pnes.nro
+            pNES-Switch-SD-Install-no-ROM.zip
           if-no-files-found: error
           retention-days: 30
