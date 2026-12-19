@@ -1,0 +1,63 @@
+name: Build Nintendo Switch NRO
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-switch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Restore original project from verified bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat bundle/part-*.txt > "$RUNNER_TEMP/tianming-source.b64"
+          base64 --decode "$RUNNER_TEMP/tianming-source.b64" > "$RUNNER_TEMP/tianming-source.zip"
+          unzip -t "$RUNNER_TEMP/tianming-source.zip"
+          mkdir -p "$RUNNER_TEMP/tianming-source"
+          unzip -q "$RUNNER_TEMP/tianming-source.zip" -d "$RUNNER_TEMP/tianming-source"
+          test -f "$RUNNER_TEMP/tianming-source/TianMingThreeKingdoms/Makefile"
+          cp -a "$RUNNER_TEMP/tianming-source/TianMingThreeKingdoms/." "$GITHUB_WORKSPACE/"
+
+      - name: Build with devkitPro and libnx
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            devkitpro/devkita64:latest \
+            bash -lc 'export DEVKITPRO=/opt/devkitpro; make clean || true; make -j"$(nproc)"'
+          test -s "$GITHUB_WORKSPACE/TianMingSanGuo.nro"
+          test -s "$GITHUB_WORKSPACE/TianMingSanGuo.nacp"
+
+      - name: Prepare SD card install package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package/switch
+          cp TianMingSanGuo.nro package/switch/TianMingSanGuo.nro
+          mkdir -p package/switch/TianMingSanGuo
+          printf '%s\n' 'Save data will be created by the game in /switch/TianMingSanGuo/.' > package/switch/TianMingSanGuo/README.txt
+          cp README.md package/PROJECT-README.txt
+          (cd package && zip -qr ../TianMingSanGuo-SD-Install.zip .)
+          test -s TianMingSanGuo-SD-Install.zip
+
+      - name: Upload NRO and SD card package
+        uses: actions/upload-artifact@v4
+        with:
+          name: TianMingSanGuo-homebrew
+          path: |
+            TianMingSanGuo.nro
+            TianMingSanGuo.nacp
+            TianMingSanGuo-SD-Install.zip
+          if-no-files-found: error
+          retention-days: 30
